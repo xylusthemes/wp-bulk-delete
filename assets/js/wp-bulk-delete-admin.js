@@ -619,6 +619,26 @@
 		} else {
 			$wrap.stop(true, true).slideUp(200);
 		}
+
+		var $form = ( $target && $target.length && $target.closest ) ? $target.closest('form') : jQuery();
+		if ( ! $form.length ) {
+			$form = jQuery('form.wpbd-delete-form, #delete_posts_form, #delete_users_form, #delete_comments_form, #delete_terms_form, #delete_meta_form');
+		}
+		var $limitInputs = $form.find('input[name="limit_post"], input[name="limit_user"], input[name="limit_comment"]');
+		if ( $limitInputs.length ) {
+			if ( selected === 'background_now' ) {
+				$limitInputs.prop('disabled', true).css('opacity', '0.6');
+				$limitInputs.each(function() {
+					var $inp = jQuery(this);
+					if ( ! $inp.next('.wpbd-bg-limit-note').length ) {
+						$inp.after('<span class="wpbd-bg-limit-note" style="display:inline-block;margin-left:8px;color:#646970;font-style:italic;font-size:12px;">All matching records will be deleted in background.</span>');
+					}
+				});
+			} else {
+				$limitInputs.prop('disabled', false).css('opacity', '');
+				$form.find('.wpbd-bg-limit-note').remove();
+			}
+		}
 	}
 
 	jQuery(document).ready(function() {
@@ -628,11 +648,7 @@
 				toggleScheduleFields();
 			}, 10);
 		});
-		if (jQuery('input[name="delete_time"]:checked').val() === 'scheduled') {
-			jQuery('#wpbd_schedule_fields_wrap').show();
-		} else {
-			jQuery('#wpbd_schedule_fields_wrap').hide();
-		}
+		toggleScheduleFields();
 	});
 
 	function toggleInputs() {

@@ -579,7 +579,10 @@ class WPBD_Delete_API {
         $user_email_compare =  isset( $data['user_email_compare'] ) ? $data['user_email_compare'] : 'equal_to_str';
 
         // Query Generation.
-        $query = "SELECT DISTINCT $wpdb->users.ID FROM $wpdb->users ";
+        // PERF: DISTINCT forces a full temp-table scan (5s+ per batch on 225k users). It is only needed when the
+        // generic usermeta join can return several rows per user; the roles join (single "capabilities" row) cannot.
+        $wpbd_needs_distinct = ( $user_meta_key != '' && $user_meta_compare != '' && $user_meta_value != '' );
+        $query = "SELECT " . ( $wpbd_needs_distinct ? "DISTINCT " : "" ) . "$wpdb->users.ID FROM $wpdb->users ";
 
         if ( $user_meta_key != '' && $user_meta_compare != '' && $user_meta_value != '' ) {
             $query .= " INNER JOIN $wpdb->usermeta ON( $wpdb->users.ID = $wpdb->usermeta.user_id )";
@@ -716,7 +719,7 @@ class WPBD_Delete_API {
             $query .= " AND ( $wpdb->users.user_registered <= '{$delete_end_date} 23:59:59' )";
         }
 
-        $query .= " AND $wpdb->users.ID NOT IN ( ".get_current_user_id()." )";
+        $query .= " AND $wpdb->users.ID NOT IN ( ".wpbd_get_excluded_user_id( $data )." )";
 
         if( isset( $data['query_limit'] ) && isset( $data['query_offset'] ) ){
             $query .= " ORDER BY $wpdb->users.ID ASC LIMIT " . absint( $data['query_offset'] ) . ", " . absint( $data['query_limit'] );
@@ -738,23 +741,39 @@ class WPBD_Delete_API {
      * @param array $data Posts Id.
      * @return array | deleted posts count.
      */
-    public function do_delete_users( $user_ids = array(), $reassign_user = '') {
+    public function do_delete_users( $user_ids = array(), $reassign_user = '', $exclude_user_id = 0 ) {
+        global $wpdb;
         $user_delete_count = 0;
         require_once(ABSPATH.'wp-admin/includes/user.php' );
-        $current_user = wp_get_current_user();
-        $user_ids = array_diff( $user_ids, array( $current_user->ID ) );
-        if ( ! empty( $user_ids ) ){
-            foreach ($user_ids as $user_id ) {
-                if( $reassign_user != '' && $reassign_user > 0 ){
-                    wp_delete_user( $user_id , $reassign_user );    
-                }else{
-                    wp_delete_user( $user_id );
-                }
-                
-            }
-            $user_delete_count = count( $user_ids );
-
+        $protect = array( get_current_user_id(), absint( $exclude_user_id ) );
+        $user_ids = array_values( array_diff( array_map( 'absint', (array) $user_ids ), $protect ) );
+        if ( empty( $user_ids ) ) {
+            return 0;
         }
+
+        // SAFETY: never let a bulk run remove the last remaining administrator.
+        // Cheap path first: only look at the users of THIS batch (indexed by user_id). The expensive
+        // "how many admins exist" scan runs only when the batch actually contains an administrator.
+        $cap_key      = $wpdb->prefix . 'capabilities';
+        $placeholders = implode( ',', array_fill( 0, count( $user_ids ), '%d' ) );
+        $admins_in_batch = array_map( 'absint', (array) $wpdb->get_col( $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+            "SELECT user_id FROM {$wpdb->usermeta} WHERE user_id IN ($placeholders) AND meta_key = %s AND meta_value LIKE %s ORDER BY user_id ASC",
+            array_merge( $user_ids, array( $cap_key, '%' . $wpdb->esc_like( '"administrator"' ) . '%' ) )
+        ) ) );
+        if ( ! empty( $admins_in_batch ) ) {
+            $all_admins = array_map( 'absint', (array) $wpdb->get_col( $wpdb->prepare( "SELECT user_id FROM {$wpdb->usermeta} WHERE meta_key = %s AND meta_value LIKE %s", $cap_key, '%' . $wpdb->esc_like( '"administrator"' ) . '%' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            if ( count( array_diff( $all_admins, $user_ids ) ) < 1 ) {
+                $user_ids = array_values( array_diff( $user_ids, array( $admins_in_batch[0] ) ) );
+            }
+        }
+
+        foreach ( $user_ids as $user_id ) {
+            $deleted = ( $reassign_user != '' && $reassign_user > 0 ) ? wp_delete_user( $user_id, $reassign_user ) : wp_delete_user( $user_id );
+            if ( $deleted ) {
+                $user_delete_count++;
+            }
+        }
+        delete_transient( 'wpbd_user_role_counts' );
         return $user_delete_count;
     }
 

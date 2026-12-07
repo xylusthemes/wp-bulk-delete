@@ -67,7 +67,7 @@ function xt_delete_users_form_process( $data ) {
                     }
                     $user_count = wpbulkdelete()->api->do_delete_users( $user_ids, (int)$data['reassign_user'] );
                     // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-                    $wpdb->query("DELETE FROM {$wpdb->prefix}options WHERE option_name LIKE '%_transient_wc_report_customers_%'");
+                    $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( '_transient_wc_report_customers_' ) . '%' ) );
                 }
     			return  array(
 	    			'status' => 1,
@@ -100,7 +100,7 @@ function xt_delete_users_form_process( $data ) {
  * @return void
  */
 function wpdb_render_delete_users_userroles(){
-    $userroles = count_users();
+    $userroles = wpbd_get_user_role_counts();
     ?>
     <div class="wpbd-inner-main-section">
         <div class="wpbd-inner-section-1" >

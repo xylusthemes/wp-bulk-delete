@@ -44,19 +44,101 @@ function wpbd_ajax_run_delete() {
 	$entity_type = wpbd_detect_entity_type( $data );
 	if ( $entity_type === 'cleanup' ) {
 		$batch_size = 100;
+	} elseif ( $entity_type === 'posts' && ! empty( $data['with_custom_query'] ) && $data['with_custom_query'] === 'custom_query' ) {
+		$batch_size = 1000;
 	}
 	$batch_size = apply_filters( 'wpbd_ajax_batch_size', $batch_size );
-
-	// Determine entity type from nonce fields in form data.
-	$entity_type = wpbd_detect_entity_type( $data );
 
 	if ( ! $entity_type ) {
 		wp_send_json_error( array( 'message' => __( 'Could not determine delete type.', 'wp-bulk-delete' ) ) );
 	}
 
-	// Unique keys for storing batch IDs.
+	// Unique keys for storing batch IDs / totals.
 	$storage_key   = '_wpbd_batch_ids_' . get_current_user_id() . '_' . $entity_type;
 	$transient_key = 'wpbd_batch_ids_' . get_current_user_id() . '_' . $entity_type;
+	$total_key     = '_wpbd_batch_total_' . get_current_user_id() . '_' . $entity_type;
+
+	$streamed_entities = array( 'posts', 'comments', 'users', 'wca_products', 'wca_orders', 'wca_users' );
+	$use_streamed      = wpbd_is_pro() && class_exists( 'WPBD_Delete_API_Pro', false ) && in_array( $entity_type, $streamed_entities, true );
+
+	if ( $use_streamed ) {
+		if ( $offset === 0 ) {
+			delete_option( $storage_key );
+			delete_transient( $transient_key );
+
+			$total = wpbd_get_matching_count_for_ajax( $entity_type, $data );
+			if ( $total <= 0 ) {
+				delete_option( $total_key );
+				wp_send_json_success( array(
+					'deleted' => 0,
+					'offset'  => 0,
+					'total'   => 0,
+					'done'    => true,
+				) );
+			}
+			update_option( $total_key, $total, 'no' );
+		} else {
+			$total = absint( get_option( $total_key, 0 ) );
+			if ( $total <= 0 ) {
+				$total = wpbd_get_matching_count_for_ajax( $entity_type, $data );
+				if ( $total <= 0 ) {
+					delete_option( $total_key );
+					wp_send_json_success( array(
+						'deleted' => 0,
+						'offset'  => $offset,
+						'total'   => 0,
+						'done'    => true,
+					) );
+				}
+				update_option( $total_key, $total, 'no' );
+			}
+		}
+
+		$remaining = max( 0, $total - $offset );
+		if ( $remaining === 0 ) {
+			delete_option( $total_key );
+			wp_send_json_success( array(
+				'deleted' => 0,
+				'offset'  => $offset,
+				'total'   => $total,
+				'done'    => true,
+			) );
+		}
+
+		$fetch_limit         = min( $batch_size, $remaining );
+		$chunk_data          = $data;
+		$chunk_data['query_limit']  = $fetch_limit;
+		$chunk_data['query_offset'] = 0;
+		unset( $chunk_data['return_count'] );
+
+		$batch = wpbd_get_all_matching_ids( $entity_type, $chunk_data );
+		if ( empty( $batch ) || ! is_array( $batch ) ) {
+			delete_option( $total_key );
+			wp_send_json_success( array(
+				'deleted' => 0,
+				'offset'  => $total,
+				'total'   => $total,
+				'done'    => true,
+			) );
+		}
+
+		$deleted_count = wpbd_execute_batch_delete( $entity_type, $batch, $data );
+		$new_offset    = min( $total, $offset + count( $batch ) );
+		$done          = ( $new_offset >= $total ) || ( (int) $deleted_count === 0 );
+		$incomplete    = ( (int) $deleted_count === 0 ) && ( $new_offset < $total ); // stopped early: nothing deletable left
+
+		if ( $done ) {
+			delete_option( $total_key );
+		}
+
+		wp_send_json_success( array(
+			'deleted' => $deleted_count,
+			'offset'  => $new_offset,
+			'total'   => $total,
+			'done'    => $done,
+			'incomplete' => $incomplete,
+		) );
+	}
 
 	// First call: get all matching IDs and store them.
 	if ( $offset === 0 ) {
@@ -154,12 +236,47 @@ function wpbd_ajax_cancel_delete() {
 	if ( $entity_type ) {
 		$storage_key   = '_wpbd_batch_ids_' . get_current_user_id() . '_' . $entity_type;
 		$transient_key = 'wpbd_batch_ids_' . get_current_user_id() . '_' . $entity_type;
+		$total_key     = '_wpbd_batch_total_' . get_current_user_id() . '_' . $entity_type;
 		delete_option( $storage_key );
 		delete_transient( $transient_key );
+		delete_option( $total_key );
 	}
 	wp_send_json_success();
 }
 add_action( 'wp_ajax_wpbd_cancel_delete', 'wpbd_ajax_cancel_delete' );
+
+
+/**
+ * Get total matching count for streamed AJAX batch deletion without loading all IDs.
+ *
+ * @since 1.4.6
+ * @param string $entity_type Entity type.
+ * @param array  $data        Parsed form data.
+ * @return int Total matching count (respecting any user-specified limit).
+ */
+function wpbd_get_matching_count_for_ajax( $entity_type, $data ) {
+	$count_data = $data;
+	unset( $count_data['query_limit'], $count_data['query_offset'] );
+	$count_data['return_count'] = 1;
+
+	$result = wpbd_get_all_matching_ids( $entity_type, $count_data );
+	$total  = is_array( $result ) ? count( $result ) : absint( $result );
+
+	$limit = 0;
+	if ( in_array( $entity_type, array( 'posts', 'wca_products', 'wca_orders' ), true ) && ! empty( $data['limit_post'] ) ) {
+		$limit = absint( $data['limit_post'] );
+	} elseif ( $entity_type === 'comments' && ! empty( $data['limit_comment'] ) ) {
+		$limit = absint( $data['limit_comment'] );
+	} elseif ( in_array( $entity_type, array( 'users', 'wca_users' ), true ) && ! empty( $data['limit_user'] ) ) {
+		$limit = absint( $data['limit_user'] );
+	}
+
+	if ( $limit > 0 ) {
+		$total = min( $total, $limit );
+	}
+
+	return $total;
+}
 
 
 /**
