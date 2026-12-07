@@ -138,6 +138,9 @@ add_action( 'timeout_memory_is_enough', 'timeout_memory_limit_is_enough' );
 add_action('admin_post_wpbd_delete_post', 'handle_delete_posts');
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound
 function handle_delete_posts() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( esc_html__( 'You do not have permission to perform this action.', 'wp-bulk-delete' ) );
+	}
 	$delete_time = isset( $_POST['delete_time'] ) ? esc_attr( sanitize_text_field( wp_unslash( $_POST['delete_time'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
 	if ( $delete_time === 'scheduled' || $delete_time === 'background_now' ) {
 		if( isset( $_POST['_delete_all_actions_wpnonce'] ) ){ // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
@@ -183,6 +186,7 @@ function wpbd_get_posttype_post_count( $posttype ){
  */
 function wpbd_save_scheduled_delete($data){
 	$scheduled = false;
+	$data['wpbd_initiator_id'] = get_current_user_id();
 	$is_background_now = isset( $data['delete_time'] ) && $data['delete_time'] === 'background_now';
 	$delete_datetime = ( !empty( $data['delete_datetime'] ) ) ? $data['delete_datetime'] : current_time( 'mysql' );
 	$delete_frequency = ( !empty( $data['delete_frequency'] ) ) ? $data['delete_frequency'] : 'not_repeat';
@@ -409,4 +413,27 @@ function get_wp_post_status(){
 	$wpbd_post_status = array_diff_key( $get_post_status, array_flip( ['inherit', 'auto-draft'] ) );
 
 	return $wpbd_post_status;
+}
+
+/**
+ * User id that must never be deleted by a run. Background/cron runs have no current user,
+ * so the initiator id is stored in the job data when the run is created.
+ */
+function wpbd_get_excluded_user_id( $data = array() ) {
+	if ( ! empty( $data['wpbd_initiator_id'] ) ) {
+		return absint( $data['wpbd_initiator_id'] );
+	}
+	return absint( get_current_user_id() );
+}
+
+/**
+ * count_users() costs ~7s on 225k users and is called on every page render. Cache it briefly.
+ */
+function wpbd_get_user_role_counts() {
+	$counts = get_transient( 'wpbd_user_role_counts' );
+	if ( false === $counts || ! is_array( $counts ) ) {
+		$counts = count_users();
+		set_transient( 'wpbd_user_role_counts', $counts, 10 * MINUTE_IN_SECONDS );
+	}
+	return $counts;
 }

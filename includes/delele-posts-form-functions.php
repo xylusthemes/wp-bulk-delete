@@ -936,7 +936,7 @@ function wpbd_render_delete_time(){
 
             <div class="wpbd-time-option-row" style="margin-bottom: 8px;">
                 <label for="delete_time_background" style="cursor: pointer;">
-                    <input type="radio" id="delete_time_background" name="delete_time" class="delete_time" <?php echo ( $is_pro ) ?  'checked="checked"' : 'disabled="disabled"'; ?> value="background_now" />
+                    <input type="radio" id="delete_time_background" name="delete_time" class="delete_time" <?php echo ( ! $is_pro ) ? 'disabled="disabled"' : ''; ?> value="background_now" />
                     <strong><?php esc_html_e( 'Delete in background', 'wp-bulk-delete' ); ?></strong>
                     <span style="color: #64748b; font-size: 12px; margin-left: 4px;">(<?php esc_html_e( 'Recommended for large data — deletes all matching items in safe batches without server timeout', 'wp-bulk-delete' ); ?>)</span>
                     <?php if ( ! $is_pro ) : ?>
@@ -947,7 +947,7 @@ function wpbd_render_delete_time(){
 
             <div class="wpbd-time-option-row" style="margin-bottom: 8px;">
                 <label for="delete_time_later" style="cursor: pointer;">
-                    <input type="radio" id="delete_time_later" name="delete_time" class="delete_time" value="scheduled" <?php echo( ( ! $is_pro ) ? 'disabled="disabled"' : '' ); ?>/>
+                    <input type="radio" id="delete_time_later" name="delete_time" class="delete_time" value="scheduled" <?php echo ( $is_pro ) ? 'checked="checked"' : 'disabled="disabled"'; ?>/>
                     <strong><?php esc_html_e( 'Schedule delete at', 'wp-bulk-delete' ); ?></strong>
                     <?php if ( ! $is_pro ) : ?>
                         <div class="wpbd-pro-badge" style="display:inline-block; margin-left: 6px;"> PRO </div>

@@ -328,10 +328,11 @@
 			}
 		}
 
-		function runBatchDelete($form, formData, offset) {
+		function runBatchDelete($form, formData, offset, attempt) {
 			if (isCancelled) {
 				return;
 			}
+			attempt = attempt || 0;
 
 			var ajaxData = {
 				action: 'wpbd_run_delete',
@@ -341,9 +342,26 @@
 				wpbd_args: formData
 			};
 
-			activeXHR = $.post(wpbdProgressData.ajaxurl, ajaxData, function(response) {
+			// A hung request used to freeze the bar forever (no timeout) and any single failure aborted the whole run.
+			// Now: 90s timeout + up to 6 retries with backoff; the run resumes safely from the server state.
+			var MAX_RETRIES = 6;
+			function retryOrFail(message) {
+				if (isCancelled) { return; }
+				if (attempt < MAX_RETRIES) {
+					var wait = Math.min(30000, 2000 * Math.pow(2, attempt));
+					$('.wpbd-progress-notice').attr('title', 'Connection problem, retrying (' + (attempt + 1) + '/' + MAX_RETRIES + ') in ' + Math.round(wait / 1000) + 's...');
+					setTimeout(function() { runBatchDelete($form, formData, offset, attempt + 1); }, wait);
+				} else {
+					finishProgressUI(0, 0, true, message + ' Nothing is lost: click Delete again to continue where it stopped.');
+				}
+			}
+
+			activeXHR = $.ajax({ type: 'POST', url: wpbdProgressData.ajaxurl, data: ajaxData, timeout: 90000, dataType: 'json' }).done(function(response) {
 				if (isCancelled) {
 					return;
+				}
+				if (!response || typeof response !== 'object') {
+					return retryOrFail('Unexpected response from server.');
 				}
 				if (response.success) {
 					var data = response.data;
@@ -365,7 +383,9 @@
 
 					updateProgressUI(data.deleted, data.offset, data.total);
 
-					if (data.done) {
+					if (data.done && data.incomplete) {
+						finishProgressUI(0, 0, true, 'Stopped early: the remaining matching users could not be deleted (hooks/plugins blocked it). Check the debug log.');
+					} else if (data.done) {
 						// Add a slight delay to allow the progress bar transition to be visible
 						setTimeout(function() {
 							finishProgressUI(data.deleted, data.total, false, '');
@@ -373,7 +393,7 @@
 					} else {
 						// Process next batch with a 500ms delay to prevent server/Wordfence rate-limit blocking
 						setTimeout(function() {
-							runBatchDelete($form, formData, data.offset);
+							runBatchDelete($form, formData, data.offset, 0);
 						}, 500);
 					}
 				} else {
@@ -381,9 +401,10 @@
 					finishProgressUI(0, 0, true, errorMsg);
 				}
 			}).fail(function(jqXHR, textStatus, errorThrown) {
-				if (isCancelled) {
+				if (isCancelled || textStatus === 'abort') {
 					return;
 				}
+				var retryable = (textStatus === 'timeout' || textStatus === 'parsererror' || jqXHR.status === 0 || jqXHR.status === 403 || jqXHR.status === 429 || jqXHR.status >= 500);
 				var errorMsg = 'Server communication error (' + textStatus + ').';
 				if (jqXHR.responseJSON && jqXHR.responseJSON.data && jqXHR.responseJSON.data.message) {
 					errorMsg = jqXHR.responseJSON.data.message;
@@ -396,6 +417,7 @@
 				} else if (jqXHR.statusText && jqXHR.statusText !== 'error') {
 					errorMsg = 'Server error (' + jqXHR.status + ' ' + jqXHR.statusText + ').';
 				}
+				if (retryable) { return retryOrFail(errorMsg); }
 				finishProgressUI(0, 0, true, errorMsg);
 			});
 		}
