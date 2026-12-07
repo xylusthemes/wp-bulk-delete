@@ -4,8 +4,8 @@ Donate link: http://xylusthemes.com
 Tags: delete, bulk, clean database, bulk delete, bulk clean
 Requires at least: 4.9
 Requires PHP: 5.3
-Tested up to: 7.1 
-Stable tag: 1.4.5
+Tested up to: 7.2 
+Stable tag: 1.4.6
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -183,6 +183,12 @@ posts delete, delete all, mass delete, delete posts, delete comments, delete use
 10. 🔍 Delete WooCommerce General Filter
 
 == Changelog ==
+
+= 1.4.6 =
+* ADDED: WP-CLI command (`wp wpbd run-queue`) and stalled background deletion admin notice (PRO).
+* FIXED: Background and scheduled deletion stalling on large post batches (PRO).
+* IMPROVEMENT: Optimized large-scale deletion performance with SQL count queries, runtime cache flushing, and shutdown recovery (PRO).
+* IMPROVEMENT: Added compatibility with WordPress 7.2.
 
 = 1.4.5 =
 * ADDED: Export to CSV and XML feature before deleting posts, users, and WooCommerce data (PRO).
