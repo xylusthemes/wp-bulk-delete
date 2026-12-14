@@ -309,8 +309,30 @@ class WPBD_Delete_API {
                 // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
                 $post_types = isset( $data['cleanup_revision_post_types'] ) ? $data['cleanup_revision_post_types'] : array();
                 if( ! empty( $post_types ) ) {
-                    $post_types_placeholder = implode( ',', array_fill( 0, count( $post_types ), '%s' ) );
-                    $posts = $wpdb->get_col( $wpdb->prepare( "SELECT r.ID FROM $wpdb->posts r INNER JOIN $wpdb->posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND p.post_type IN ($post_types_placeholder) ORDER BY r.ID ASC", ...$post_types ) );
+                    $include_orphaned = in_array( 'orphaned', $post_types, true );
+                    $named_types      = array_values( array_diff( $post_types, array( 'orphaned' ) ) );
+                    if ( $include_orphaned ) {
+                        $known_types = function_exists( 'wpbd_get_cleanup_post_types' ) ? array_keys( wpbd_get_cleanup_post_types() ) : array();
+                        $orphan_cond = 'p.ID IS NULL';
+                        $params      = array();
+                        if ( ! empty( $known_types ) ) {
+                            $known_placeholder = implode( ',', array_fill( 0, count( $known_types ), '%s' ) );
+                            $orphan_cond       = "(p.ID IS NULL OR p.post_type NOT IN ($known_placeholder))";
+                            $params            = $known_types;
+                        }
+                        if ( ! empty( $named_types ) ) {
+                            $named_placeholder = implode( ',', array_fill( 0, count( $named_types ), '%s' ) );
+                            $params            = array_merge( $params, $named_types );
+                            $posts             = $wpdb->get_col( $wpdb->prepare( "SELECT r.ID FROM $wpdb->posts r LEFT JOIN $wpdb->posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND ($orphan_cond OR p.post_type IN ($named_placeholder)) ORDER BY r.ID ASC", ...$params ) );
+                        } else {
+                            $posts = ! empty( $params )
+                                ? $wpdb->get_col( $wpdb->prepare( "SELECT r.ID FROM $wpdb->posts r LEFT JOIN $wpdb->posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND $orphan_cond ORDER BY r.ID ASC", ...$params ) )
+                                : $wpdb->get_col( "SELECT r.ID FROM $wpdb->posts r LEFT JOIN $wpdb->posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND p.ID IS NULL ORDER BY r.ID ASC" );
+                        }
+                    } else {
+                        $post_types_placeholder = implode( ',', array_fill( 0, count( $named_types ), '%s' ) );
+                        $posts = $wpdb->get_col( $wpdb->prepare( "SELECT r.ID FROM $wpdb->posts r INNER JOIN $wpdb->posts p ON r.post_parent = p.ID WHERE r.post_type = 'revision' AND p.post_type IN ($post_types_placeholder) ORDER BY r.ID ASC", ...$named_types ) );
+                    }
                 } else {
                     if ( wpbd_is_pro() ) {
                         $posts = array();

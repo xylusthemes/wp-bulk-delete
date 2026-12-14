@@ -122,6 +122,7 @@ function wpbd_render_terms_by_taxonomy() {
         $terms = get_terms( array(
             'taxonomy'   => $post_taxo,
             'hide_empty' => true,
+            'number'     => 500,
         ) );
     }
 
@@ -497,6 +498,12 @@ function wpbd_ajax_get_cleanup_post_type_counts() {
         wp_die();
     }
 
+    $cached = get_transient( 'wpbd_cleanup_post_type_counts' );
+    if ( is_array( $cached ) ) {
+        wp_send_json_success( $cached );
+        wp_die();
+    }
+
     global $wpdb;
     $counts = array(
         'revision'    => array(),
@@ -505,18 +512,27 @@ function wpbd_ajax_get_cleanup_post_type_counts() {
         'meta'        => array(),
     );
 
-    // 1. Revision counts
+    // 1. Revision counts (use LEFT JOIN so orphaned revisions and revisions of ignored post types are accounted for).
+    $known_types = function_exists( 'wpbd_get_cleanup_post_types' ) ? array_keys( wpbd_get_cleanup_post_types() ) : array();
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
     $revisions_query = $wpdb->get_results(
-        "SELECT p.post_type, COUNT(r.ID) as cnt 
+        "SELECT COALESCE(p.post_type, '') AS parent_post_type, COUNT(r.ID) as cnt 
         FROM {$wpdb->posts} r 
-        INNER JOIN {$wpdb->posts} p ON r.post_parent = p.ID 
+        LEFT JOIN {$wpdb->posts} p ON r.post_parent = p.ID 
         WHERE r.post_type = 'revision' 
-        GROUP BY p.post_type"
+        GROUP BY parent_post_type"
     );
     if ( $revisions_query ) {
         foreach ( $revisions_query as $row ) {
-            $counts['revision'][ $row->post_type ] = intval( $row->cnt );
+            $pt = $row->parent_post_type;
+            if ( $pt !== '' && in_array( $pt, $known_types, true ) ) {
+                $counts['revision'][ $pt ] = intval( $row->cnt );
+            } else {
+                if ( ! isset( $counts['revision']['orphaned'] ) ) {
+                    $counts['revision']['orphaned'] = 0;
+                }
+                $counts['revision']['orphaned'] += intval( $row->cnt );
+            }
         }
     }
 
@@ -595,7 +611,200 @@ function wpbd_ajax_get_cleanup_post_type_counts() {
         }
     }
 
+    set_transient( 'wpbd_cleanup_post_type_counts', $counts, 2 * MINUTE_IN_SECONDS );
     wp_send_json_success( $counts );
     wp_die();
 }
 add_action( 'wp_ajax_wpbd_get_cleanup_post_type_counts', 'wpbd_ajax_get_cleanup_post_type_counts' );
+
+/**
+ * Search authors via AJAX for large user tables.
+ *
+ * @return void
+ */
+function wpbd_ajax_search_authors() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( array( 'message' => esc_html__( 'Unauthorized access', 'wp-bulk-delete' ) ), 403 );
+	}
+	check_ajax_referer( 'wpbd_ajax_nonce', 'nonce' );
+
+	$search = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	if ( strlen( $search ) < 2 ) {
+		wp_send_json_success( array() );
+	}
+
+	global $wpdb;
+	$like = '%' . $wpdb->esc_like( $search ) . '%';
+	// Query directly with count_total=false semantics and LIMIT to avoid memory/filesort issues on large user tables.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$users = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT ID, display_name, user_login FROM {$wpdb->users} WHERE display_name LIKE %s OR user_login LIKE %s OR user_email LIKE %s ORDER BY ID ASC LIMIT 50",
+			$like,
+			$like,
+			$like
+		)
+	);
+
+	$results = array();
+	if ( ! empty( $users ) ) {
+		foreach ( $users as $user ) {
+			$results[] = array(
+				'id'    => (int) $user->ID,
+				'label' => $user->display_name !== '' ? sprintf( '%s (%s)', $user->display_name, $user->user_login ) : $user->user_login,
+			);
+		}
+	}
+
+	wp_send_json_success( $results );
+}
+add_action( 'wp_ajax_wpbd_search_authors', 'wpbd_ajax_search_authors' );
+
+/**
+ * Search reassignable users (administrator, editor, author, contributor) via AJAX for large user tables.
+ *
+ * @return void
+ */
+function wpbd_ajax_search_reassign_users() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( array( 'message' => esc_html__( 'Unauthorized access', 'wp-bulk-delete' ) ), 403 );
+	}
+	check_ajax_referer( 'wpbd_ajax_nonce', 'nonce' );
+
+	$search = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	if ( strlen( $search ) < 2 ) {
+		wp_send_json_success( array() );
+	}
+
+	$users = get_users(
+		array(
+			'role__in'       => array( 'author', 'editor', 'administrator', 'contributor' ),
+			'search'         => '*' . $search . '*',
+			'search_columns' => array( 'user_login', 'user_nicename', 'user_email', 'display_name' ),
+			'number'         => 50,
+			'orderby'        => 'ID',
+			'order'          => 'ASC',
+			'fields'         => array( 'ID', 'display_name', 'user_login' ),
+			'count_total'    => false,
+		)
+	);
+
+	$results = array();
+	if ( ! empty( $users ) ) {
+		foreach ( $users as $user ) {
+			$results[] = array(
+				'id'    => (int) $user->ID,
+				'label' => $user->display_name !== '' ? sprintf( '%s (%s)', $user->display_name, $user->user_login ) : $user->user_login,
+			);
+		}
+	}
+
+	wp_send_json_success( $results );
+}
+add_action( 'wp_ajax_wpbd_search_reassign_users', 'wpbd_ajax_search_reassign_users' );
+
+/**
+ * Search commented posts via AJAX for large post/comment tables.
+ *
+ * @return void
+ */
+function wpbd_ajax_search_comment_posts() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( array( 'message' => esc_html__( 'Unauthorized access', 'wp-bulk-delete' ) ), 403 );
+	}
+	check_ajax_referer( 'wpbd_ajax_nonce', 'nonce' );
+
+	$search = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	if ( strlen( $search ) < 2 ) {
+		wp_send_json_success( array() );
+	}
+
+	global $wpdb;
+	$like = '%' . $wpdb->esc_like( $search ) . '%';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$posts = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT DISTINCT p.ID, p.post_title
+			FROM {$wpdb->posts} p
+			INNER JOIN {$wpdb->comments} c ON c.comment_post_ID = p.ID
+			WHERE p.post_title LIKE %s
+			ORDER BY p.ID DESC
+			LIMIT 50",
+			$like
+		)
+	);
+
+	$results = array();
+	if ( ! empty( $posts ) ) {
+		foreach ( $posts as $post ) {
+			$results[] = array(
+				'id'    => (int) $post->ID,
+				'label' => $post->post_title !== '' ? $post->post_title : sprintf( '#%d', (int) $post->ID ),
+			);
+		}
+	}
+
+	wp_send_json_success( $results );
+}
+add_action( 'wp_ajax_wpbd_search_comment_posts', 'wpbd_ajax_search_comment_posts' );
+
+/**
+ * Search distinct comment authors via AJAX for large comment tables.
+ *
+ * @return void
+ */
+function wpbd_ajax_search_comment_authors() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( array( 'message' => esc_html__( 'Unauthorized access', 'wp-bulk-delete' ) ), 403 );
+	}
+	check_ajax_referer( 'wpbd_ajax_nonce', 'nonce' );
+
+	$search = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	if ( strlen( $search ) < 2 ) {
+		wp_send_json_success( array() );
+	}
+
+	global $wpdb;
+	$like = '%' . $wpdb->esc_like( $search ) . '%';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$authors = $wpdb->get_col(
+		$wpdb->prepare(
+			"SELECT DISTINCT comment_author
+			FROM {$wpdb->comments}
+			WHERE comment_author != '' AND comment_author LIKE %s
+			ORDER BY comment_author ASC
+			LIMIT 50",
+			$like
+		)
+	);
+
+	$results = array();
+	if ( ! empty( $authors ) ) {
+		foreach ( $authors as $author ) {
+			$results[] = array(
+				'id'    => $author,
+				'label' => $author,
+			);
+		}
+	}
+
+	wp_send_json_success( $results );
+}
+add_action( 'wp_ajax_wpbd_search_comment_authors', 'wpbd_ajax_search_comment_authors' );
+
+/**
+ * Fetch user role counts asynchronously when the transient cache is cold.
+ *
+ * @return void
+ */
+function wpbd_ajax_get_user_role_counts() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_send_json_error( array( 'message' => esc_html__( 'Unauthorized access', 'wp-bulk-delete' ) ), 403 );
+	}
+	check_ajax_referer( 'wpbd_ajax_nonce', 'nonce' );
+
+	$counts = wpbd_get_user_role_counts();
+	$roles  = isset( $counts['avail_roles'] ) && is_array( $counts['avail_roles'] ) ? $counts['avail_roles'] : array();
+	wp_send_json_success( $roles );
+}
+add_action( 'wp_ajax_wpbd_get_user_role_counts', 'wpbd_ajax_get_user_role_counts' );

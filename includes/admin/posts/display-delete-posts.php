@@ -47,7 +47,7 @@ function wpbd_delete_posts_page(){
 			<div id="poststuff">
 				<div id="post-body" class="metabox-holder columns-2">
 					<div class="notice wpbd-notice notice-warning">
-						<p><strong><?php esc_html_e( 'WARNING: Before you delete any data, please take a backup; and the deletion operation is irreversible. Please use it with caution!', 'wp-bulk-delete' ); ?></strong></p>
+						<p><strong><?php esc_html_e( 'WARNING: Before you delete any data, please take a backup and the deletion operation is irreversible. Please use it with caution!', 'wp-bulk-delete' ); ?></strong></p>
 					</div>
 					<?php 
 						// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound

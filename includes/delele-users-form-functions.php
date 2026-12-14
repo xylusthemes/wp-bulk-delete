@@ -100,7 +100,9 @@ function xt_delete_users_form_process( $data ) {
  * @return void
  */
 function wpdb_render_delete_users_userroles(){
-    $userroles = wpbd_get_user_role_counts();
+    $cached_roles = get_transient( 'wpbd_user_role_counts' );
+    $is_cached    = is_array( $cached_roles ) && ! empty( $cached_roles['avail_roles'] );
+    $userroles    = $is_cached ? $cached_roles : array();
     ?>
     <div class="wpbd-inner-main-section">
         <div class="wpbd-inner-section-1" >
@@ -116,12 +118,15 @@ function wpdb_render_delete_users_userroles(){
                         </span>
                     </div>
                 </span>
+                <?php if ( ! $is_cached ) : ?>
+                    <span class="wpbd-role-counts-loader wpbd-inline-spinner"></span>
+                <?php endif; ?>
             </span>
         </div>
         <div class="wpbd-inner-section-2">
-            <select name="delete_user_roles[]" class="wpbd_global_multiple_select" id="delete_user_roles_multiple" multiple >
+            <select name="delete_user_roles[]" class="wpbd_global_multiple_select<?php echo $is_cached ? '' : ' wpbd-ajax-role-counts'; ?>" id="delete_user_roles_multiple" multiple >
                 <?php
-                if( ! empty( $userroles['avail_roles'] ) ){
+                if ( $is_cached ) {
                     foreach ($userroles['avail_roles'] as $userrole => $count ) {
                         if( $userrole != 'none' ){
                         ?>
@@ -132,6 +137,15 @@ function wpdb_render_delete_users_userroles(){
                             ?>
                         </option>
                         <?php
+                        }
+                    }
+                } else {
+                    $wp_roles = wp_roles();
+                    if ( is_object( $wp_roles ) && ! empty( $wp_roles->roles ) ) {
+                        foreach ( array_keys( $wp_roles->roles ) as $role_key ) {
+                            ?>
+                            <option value="<?php echo esc_attr( $role_key ); ?>"><?php echo esc_html( $role_key ); ?></option>
+                            <?php
                         }
                     }
                 }
@@ -308,7 +322,7 @@ function wpdb_render_delete_users_assignuser(){
         <div class="wpbd-inner-section-2">
             <?php 
             if( wpbd_is_pro() ) {
-                wp_dropdown_users( array( 'show_option_none' => esc_attr__( 'Select User', 'wp-bulk-delete'), 'name' => 'reassign_user', 'role__in' => array( 'author', 'editor', 'administrator', 'contributor' ) ) );
+                wpbd_render_reassign_user_dropdown( 'wp-bulk-delete' );
             } else {
                 ?>
                 <select name="sample_user" disabled="disabled">

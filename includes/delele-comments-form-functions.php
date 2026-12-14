@@ -128,7 +128,12 @@ function wpdb_render_delete_comments_status(){
                 <div class="wpbd-inner-section-2">
                     <?php
                         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-                        $get_counts = $wpdb->get_results( "SELECT comment_approved AS status, COUNT(*) AS count FROM {$wpdb->comments} GROUP BY comment_approved" );
+                        $get_counts = get_transient( 'wpbd_comment_status_counts' );
+                        if ( false === $get_counts || ! is_array( $get_counts ) ) {
+                            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                            $get_counts = $wpdb->get_results( "SELECT comment_approved AS status, COUNT(*) AS count FROM {$wpdb->comments} GROUP BY comment_approved" );
+                            set_transient( 'wpbd_comment_status_counts', $get_counts, 2 * MINUTE_IN_SECONDS );
+                        }
                         
                         $comment_status_counts = array();
                         // Loop through the results to build a dynamic array
