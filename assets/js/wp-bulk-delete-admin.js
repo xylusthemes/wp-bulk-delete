@@ -325,6 +325,164 @@
 				clearAll: true 
 			});
 		}
+
+		// AJAX author search when the site has a large user table.
+		var $authorSelect = jQuery('#wpdb_post_author.wpbd-ajax-author-select');
+		if ( $authorSelect.length && typeof jQuery.fn.chosen === 'function' ) {
+			var authorSearchTimer = null;
+			var lastAuthorQuery = '';
+			jQuery(document).on('input keyup', '#wpdb_post_author_chosen .chosen-choices .search-field input', function(e) {
+				if ( e.which === 38 || e.which === 40 || e.which === 13 ) {
+					return;
+				}
+				var $input = jQuery(this);
+				var term = jQuery.trim( $input.val() );
+				if ( term.length < 2 || term === lastAuthorQuery ) {
+					return;
+				}
+				clearTimeout( authorSearchTimer );
+				authorSearchTimer = setTimeout(function() {
+					lastAuthorQuery = term;
+					jQuery.post(
+						( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.ajaxUrl ) ? wpBulkDeleteData.ajaxUrl : ajaxurl,
+						{
+							action: 'wpbd_search_authors',
+							search: term,
+							nonce: ( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.nonce ) ? wpBulkDeleteData.nonce : ''
+						},
+						function( response ) {
+							if ( ! response || ! response.success || ! Array.isArray( response.data ) ) {
+								return;
+							}
+							var selectedVals = $authorSelect.val() || [];
+							$authorSelect.find('option').each(function() {
+								if ( selectedVals.indexOf( jQuery(this).val() ) === -1 ) {
+									jQuery(this).remove();
+								}
+							});
+							jQuery.each( response.data, function( _, user ) {
+								var idStr = String( user.id );
+								if ( selectedVals.indexOf( idStr ) === -1 ) {
+									$authorSelect.append( jQuery('<option>', { value: idStr, text: user.label }) );
+								}
+							});
+							$authorSelect.trigger('chosen:updated');
+							var $newInput = jQuery('#wpdb_post_author_chosen .chosen-choices .search-field input');
+							$newInput.val( term ).focus();
+							$newInput.trigger('keyup.chosen');
+						}
+					);
+				}, 300);
+			});
+		}
+
+		// Shared helper for single-select Chosen fields backed by AJAX search (2+ chars).
+		function initAjaxChosenSingle( $select, ajaxAction, noResultsText ) {
+			if ( ! $select.length || typeof jQuery.fn.chosen !== 'function' ) {
+				return;
+			}
+			$select.chosen({
+				width: '95%',
+				allow_single_deselect: true,
+				search_contains: true,
+				no_results_text: noResultsText
+			});
+			var selectId = $select.attr('id');
+			var timer = null;
+			var lastQuery = '';
+			jQuery(document).on('input keyup', '#' + selectId + '_chosen .chosen-search input', function(e) {
+				if ( e.which === 38 || e.which === 40 || e.which === 13 ) {
+					return;
+				}
+				var $input = jQuery(this);
+				var term = jQuery.trim( $input.val() );
+				if ( term.length < 2 || term === lastQuery ) {
+					return;
+				}
+				clearTimeout( timer );
+				timer = setTimeout(function() {
+					lastQuery = term;
+					jQuery.post(
+						( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.ajaxUrl ) ? wpBulkDeleteData.ajaxUrl : ajaxurl,
+						{
+							action: ajaxAction,
+							search: term,
+							nonce: ( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.nonce ) ? wpBulkDeleteData.nonce : ''
+						},
+						function( response ) {
+							if ( ! response || ! response.success || ! Array.isArray( response.data ) ) {
+								return;
+							}
+							var selectedVal = $select.val() || '';
+							$select.find('option').each(function() {
+								var val = jQuery(this).val();
+								if ( val !== '' && val !== selectedVal ) {
+									jQuery(this).remove();
+								}
+							});
+							jQuery.each( response.data, function( _, item ) {
+								var idStr = String( item.id );
+								if ( idStr !== selectedVal ) {
+									$select.append( jQuery('<option>', { value: idStr, text: item.label }) );
+								}
+							});
+							$select.trigger('chosen:updated');
+							var $newInput = jQuery('#' + selectId + '_chosen .chosen-search input');
+							$newInput.val( term ).focus();
+							$newInput.trigger('keyup.chosen');
+						}
+					);
+				}, 300);
+			});
+		}
+
+		initAjaxChosenSingle(
+			jQuery('#wpbd_comment_post_select.wpbd-ajax-comment-post-select'),
+			'wpbd_search_comment_posts',
+			'Type at least 2 characters to search posts...'
+		);
+		initAjaxChosenSingle(
+			jQuery('#wpbd_comment_author_select.wpbd-ajax-comment-author-select'),
+			'wpbd_search_comment_authors',
+			'Type at least 2 characters to search authors...'
+		);
+		initAjaxChosenSingle(
+			jQuery('#reassign_user.wpbd-ajax-reassign-user-select'),
+			'wpbd_search_reassign_users',
+			'Type at least 2 characters to search users...'
+		);
+
+		// Populate user role counts asynchronously when cache was cold.
+		var $roleSelect = jQuery('#delete_user_roles_multiple.wpbd-ajax-role-counts');
+		if ( $roleSelect.length ) {
+			jQuery.ajax({
+				url: ( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.ajaxUrl ) ? wpBulkDeleteData.ajaxUrl : ajaxurl,
+				type: 'POST',
+				data: {
+					action: 'wpbd_get_user_role_counts',
+					nonce: ( typeof wpBulkDeleteData !== 'undefined' && wpBulkDeleteData.nonce ) ? wpBulkDeleteData.nonce : ''
+				},
+				success: function( response ) {
+					if ( response && response.success && response.data ) {
+						jQuery.each( response.data, function( role, count ) {
+							if ( role === 'none' ) {
+								return;
+							}
+							var $opt = $roleSelect.find('option[value="' + role + '"]');
+							if ( $opt.length ) {
+								$opt.text( role + ' ( ' + count + ' Users )' );
+							} else {
+								$roleSelect.append( jQuery('<option>', { value: role, text: role + ' ( ' + count + ' Users )' }) );
+							}
+						});
+						$roleSelect.trigger('chosen:updated');
+					}
+				},
+				complete: function() {
+					jQuery('.wpbd-role-counts-loader').remove();
+				}
+			});
+		}
 	});	
 
 	// Render Dynamic post dropdown.
@@ -419,7 +577,11 @@
 
 		jQuery('.wpbd-collapsible').on('click', function() {
 			jQuery(this).toggleClass('wpbd-active');
-			jQuery(this).next('.wpbd-collapse-content').slideToggle();
+			jQuery(this).next('.wpbd-collapse-content').slideToggle(function() {
+				if ( jQuery(this).is(':visible') ) {
+					jQuery(this).find('.wpbd_global_multiple_select, .wpbd-ajax-comment-post-select, .wpbd-ajax-comment-author-select, .wpbd-ajax-reassign-user-select').trigger('chosen:updated');
+				}
+			});
 		});
 
 		jQuery('.header.toggles').on('click', function() {
@@ -428,7 +590,11 @@
 			var isExpanded = content.attr('aria-expanded') === 'true';
 	
 			// Toggle the content visibility
-			content.slideToggle();
+			content.slideToggle(function() {
+				if ( jQuery(this).is(':visible') ) {
+					jQuery(this).find('.wpbd_global_multiple_select, .wpbd-ajax-comment-post-select, .wpbd-ajax-comment-author-select, .wpbd-ajax-reassign-user-select').trigger('chosen:updated');
+				}
+			});
 	
 			// Update the aria-expanded attribute
 			content.attr('aria-expanded', !isExpanded);
@@ -489,6 +655,9 @@
 
 		// Fetch post type counts for cleanup advanced options on page load
 		if ( jQuery('.cleanup-advanced-options').length ) {
+			var $advancedBoxes = jQuery('.cleanup-advanced-options');
+			$advancedBoxes.find('.cleanup-post-types-grid label').append(' <span class="wpbd-cleanup-loader wpbd-inline-spinner"></span>');
+
 			jQuery.ajax({
 				url: ajaxurl,
 				type: 'POST',
@@ -547,6 +716,9 @@
 							}
 						});
 					}
+				},
+				complete: function() {
+					$advancedBoxes.find('.wpbd-cleanup-loader').remove();
 				}
 			});
 		}

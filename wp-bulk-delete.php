@@ -49,6 +49,7 @@ class WP_Bulk_Delete{
 			self::$instance->setup_constants();
 			self::$instance->includes();
 			self::$instance->api = new WPBD_Delete_API();
+			add_action( 'admin_notices', array( self::$instance, 'pro_compatibility_notice' ) );
 		}
 		return self::$instance;	
 	}
@@ -91,6 +92,11 @@ class WP_Bulk_Delete{
 		// Plugin version.
 		if( ! defined( 'WPBD_VERSION' ) ){
 			define( 'WPBD_VERSION', '1.4.6' );
+		}
+
+		// Minimum Pro plugin version.
+		if( ! defined( 'WPBD_MIN_VERSION_PRO' ) ){
+			define( 'WPBD_MIN_VERSION_PRO', '1.4.9' );
 		}
 
 		// Plugin folder Path.
@@ -139,6 +145,47 @@ class WP_Bulk_Delete{
 		require_once WPBD_PLUGIN_DIR . 'includes/admin/terms/display-delete-terms.php';
 		require_once WPBD_PLUGIN_DIR . 'includes/admin/cleanup/cleanup-form.php';
 		require_once WPBD_PLUGIN_DIR . 'includes/admin/support-page.php';
+	}
+
+	/**
+	 * Display admin notice if Pro plugin version is below minimum required version.
+	 *
+	 * @since  1.4.7
+	 * @return void
+	 */
+	public function pro_compatibility_notice() {
+		if ( ! is_admin() || wp_doing_ajax() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		if ( defined( 'WPBDPRO_VERSION' ) && defined( 'WPBD_MIN_VERSION_PRO' ) ) {
+			if ( version_compare( WPBDPRO_VERSION, WPBD_MIN_VERSION_PRO, '<' ) ) {
+				?>
+				<div class="notice wpbd-notice notice-warning wpbd-pro-compatibility-notice">
+					<p><strong>
+						<?php
+						printf(
+							/* translators: %s: Minimum required Pro version */
+							esc_html__( 'Your current "WP Bulk Delete Pro" add-on is not compatible with the Free plugin. Please upgrade WP Bulk Delete Pro to version %s or higher to ensure everything works properly.', 'wp-bulk-delete' ),
+							esc_html( WPBD_MIN_VERSION_PRO )
+						);
+						?>
+					</strong></p>
+				</div>
+				<script>
+				jQuery(document).ready(function($) {
+					var $notice = $('.wpbd-pro-compatibility-notice');
+					if ($notice.length && !$notice.closest('#poststuff').length) {
+						if ($('.delete_notice').length) {
+							$('.delete_notice').first().prepend($notice);
+						} else if ($('.wpbd_wca_delete_notice').length) {
+							$('.wpbd_wca_delete_notice').first().prepend($notice);
+						}
+					}
+				});
+				</script>
+				<?php
+			}
+		}
 	}
 }
 

@@ -71,6 +71,11 @@ function xt_delete_posts_form_process( $data ) {
     				$force_delete = true;
     			}
     			$post_count = wpbulkdelete()->api->do_delete_posts( $post_ids, $force_delete, $data, $custom_query ); 
+    			if ( function_exists( 'wpbd_clear_count_transients' ) ) {
+    				wpbd_clear_count_transients();
+    			} else {
+    				delete_transient( 'wpbd_posttype_counts' );
+    			}
     			return  array(
 	    			'status' => 1,
                     // translators: %d: Number of Record deleted.
@@ -630,29 +635,42 @@ function wpbd_render_form_delete_type(){
  * @return void
  */
 function wpbd_render_form_users(){
+    global $wpdb;
     ?>
     <div class="wpbd-inner-main-section">
         <div class="wpbd-inner-section-1" >
             <span class="wpbd-title-text" ><?php esc_html_e('Authors ','wp-bulk-delete'); ?></span>
         </div>
         <div class="wpbd-inner-section-2">
-            <?php $args = array(
-                    'orderby'      => 'display_name',
-                    'order'        => 'ASC',
-                    'fields'       => array( 'display_name', 'ID'),
-            );
-            $authors = get_users( $args );
-            if( !empty($authors) ){
+            <?php
+            // Avoid loading all users into memory on large sites (can exhaust PHP memory_limit).
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $has_many_users = null !== $wpdb->get_var( "SELECT 1 FROM {$wpdb->users} LIMIT 200, 1" );
+            if ( $has_many_users ) {
                 ?>
-                    <select name="delete_authors[]" class="wpbd_global_multiple_select" id="wpdb_post_author" multiple>
-                        <?php foreach($authors as $author){
-                            ?>
-                            <option value="<?php echo esc_attr( $author->ID ); ?>"><?php printf( esc_attr__( '%s', 'wp-bulk-delete' ), esc_attr__( $author->display_name, 'wp-bulk-delete' ) ) ; // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText, WordPress.WP.I18n.MissingTranslatorsComment, WordPress.WP.I18n.NoEmptyStrings, WordPress.WP.I18n.NonSingularStringLiteralText ?></option>
-                            <?php
-                        }
-                        ?>
+                    <select name="delete_authors[]" class="wpbd_global_multiple_select wpbd-ajax-author-select" id="wpdb_post_author" data-placeholder="<?php esc_attr_e( 'Type at least 2 characters to search authors...', 'wp-bulk-delete' ); ?>" multiple>
                     </select>
                 <?php
+            } else {
+                $args = array(
+                        'orderby'      => 'display_name',
+                        'order'        => 'ASC',
+                        'fields'       => array( 'display_name', 'ID'),
+                        'count_total'  => false,
+                );
+                $authors = get_users( $args );
+                if( !empty($authors) ){
+                    ?>
+                        <select name="delete_authors[]" class="wpbd_global_multiple_select" id="wpdb_post_author" multiple>
+                            <?php foreach($authors as $author){
+                                ?>
+                                <option value="<?php echo esc_attr( $author->ID ); ?>"><?php printf( esc_attr__( '%s', 'wp-bulk-delete' ), esc_attr__( $author->display_name, 'wp-bulk-delete' ) ) ; // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText, WordPress.WP.I18n.MissingTranslatorsComment, WordPress.WP.I18n.NoEmptyStrings, WordPress.WP.I18n.NonSingularStringLiteralText ?></option>
+                                <?php
+                            }
+                            ?>
+                        </select>
+                    <?php
+                }
             }
             ?>
         </div>
@@ -772,11 +790,16 @@ function wpbd_get_cleanup_post_types() {
         }
     }
 
-    $db_post_types = $wpdb->get_col( "
-        SELECT DISTINCT post_type FROM {$wpdb->posts} WHERE post_status IN ('trash', 'auto-draft')
-        UNION
-        SELECT DISTINCT p.post_type FROM {$wpdb->posts} p INNER JOIN {$wpdb->posts} r ON p.ID = r.post_parent WHERE r.post_type = 'revision'
-    " );
+    $db_post_types = get_transient( 'wpbd_cleanup_inactive_post_types' );
+    if ( false === $db_post_types || ! is_array( $db_post_types ) ) {
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $db_post_types = $wpdb->get_col( "
+            SELECT DISTINCT post_type FROM {$wpdb->posts} WHERE post_status IN ('trash', 'auto-draft')
+            UNION
+            SELECT DISTINCT p.post_type FROM {$wpdb->posts} p INNER JOIN {$wpdb->posts} r ON p.ID = r.post_parent WHERE r.post_type = 'revision'
+        " );
+        set_transient( 'wpbd_cleanup_inactive_post_types', $db_post_types, 5 * MINUTE_IN_SECONDS );
+    }
     
     if ( ! empty( $db_post_types ) ) {
         foreach ( $db_post_types as $pt ) {
@@ -844,6 +867,10 @@ function wpbd_render_post_cleanup(){
                                         <?php
                                     }
                                 ?>
+                                <label for="cleanup_revision_post_type_orphaned" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: normal; margin: 0;">
+                                    <input type="checkbox" id="cleanup_revision_post_type_orphaned" name="cleanup_revision_post_types[]" class="cleanup_revision_post_types" value="orphaned" checked="checked" />
+                                    <?php esc_html_e( 'Orphaned / Other', 'wp-bulk-delete' ); ?>
+                                </label>
                             </div>
                         </div>
                         <?php endif; ?>

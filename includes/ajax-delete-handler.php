@@ -129,6 +129,9 @@ function wpbd_ajax_run_delete() {
 
 		if ( $done ) {
 			delete_option( $total_key );
+			if ( function_exists( 'wpbd_clear_count_transients' ) ) {
+				wpbd_clear_count_transients();
+			}
 		}
 
 		wp_send_json_success( array(
@@ -204,6 +207,9 @@ function wpbd_ajax_run_delete() {
 	if ( $done ) {
 		delete_option( $storage_key );
 		delete_transient( $transient_key );
+		if ( function_exists( 'wpbd_clear_count_transients' ) ) {
+			wpbd_clear_count_transients();
+		}
 	}
 
 	wp_send_json_success( array(
@@ -240,6 +246,9 @@ function wpbd_ajax_cancel_delete() {
 		delete_option( $storage_key );
 		delete_transient( $transient_key );
 		delete_option( $total_key );
+		if ( function_exists( 'wpbd_clear_count_transients' ) ) {
+			wpbd_clear_count_transients();
+		}
 	}
 	wp_send_json_success();
 }

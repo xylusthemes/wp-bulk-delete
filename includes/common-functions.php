@@ -170,10 +170,27 @@ function handle_delete_posts() {
  */
 function wpbd_get_posttype_post_count( $posttype ){
 	if( $posttype != '' ){
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(ID) FROM $wpdb->posts WHERE post_type = %s AND `post_status` NOT IN ('trash', 'auto-draft')", esc_attr( $posttype ) ) );
-		return $count;
+		static $counts = null;
+		if ( null === $counts ) {
+			$cached = get_transient( 'wpbd_posttype_counts' );
+			if ( is_array( $cached ) ) {
+				$counts = $cached;
+			} else {
+				global $wpdb;
+				$counts = array();
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$rows = $wpdb->get_results(
+					"SELECT post_type, COUNT(ID) AS cnt FROM {$wpdb->posts} WHERE post_status NOT IN ('trash', 'auto-draft') GROUP BY post_type"
+				);
+				if ( ! empty( $rows ) ) {
+					foreach ( $rows as $row ) {
+						$counts[ $row->post_type ] = (int) $row->cnt;
+					}
+				}
+				set_transient( 'wpbd_posttype_counts', $counts, 5 * MINUTE_IN_SECONDS );
+			}
+		}
+		return isset( $counts[ $posttype ] ) ? $counts[ $posttype ] : 0;
 	}
 	return 0;
 }
@@ -381,6 +398,9 @@ function wpdb_render_common_header( $page_title  ){
                 <span class="spacer"></span>
                 <span class="page-name"><?php esc_html_e( $page_title,'wp-bulk-delete');  // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralText ?></span>
                 <div class="header-actions" >
+                    <?php if ( defined( 'WPBD_VERSION' ) ) : ?>
+                        <span class="wpbd-free-badge"><?php echo esc_html( 'Free v' . WPBD_VERSION ); ?></span>
+                    <?php endif; ?>
                     <?php if ( wpbd_is_pro() && defined( 'WPBDPRO_VERSION' ) ) : ?>
                         <span class="wpbd-pro-badge"><?php echo esc_html( 'Pro v' . WPBDPRO_VERSION ); ?></span>
                     <?php endif; ?>
@@ -436,4 +456,50 @@ function wpbd_get_user_role_counts() {
 		set_transient( 'wpbd_user_role_counts', $counts, 10 * MINUTE_IN_SECONDS );
 	}
 	return $counts;
+}
+
+/**
+ * Render the reassign_user dropdown safely without exhausting memory on large user tables.
+ *
+ * @param string $text_domain Text domain for the placeholder label.
+ * @return void
+ */
+function wpbd_render_reassign_user_dropdown( $text_domain = 'wp-bulk-delete' ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$has_many_users = null !== $wpdb->get_var( "SELECT 1 FROM {$wpdb->users} LIMIT 200, 1" );
+	if ( ! $has_many_users ) {
+		wp_dropdown_users(
+			array(
+				'show_option_none' => esc_attr__( 'Select User', $text_domain ), // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralDomain
+				'name'             => 'reassign_user',
+				'role__in'         => array( 'author', 'editor', 'administrator', 'contributor' ),
+			)
+		);
+		return;
+	}
+
+	?>
+	<select name="reassign_user" id="reassign_user" class="wpbd-ajax-reassign-user-select" data-placeholder="<?php echo esc_attr__( 'Type at least 2 characters to search users...', $text_domain ); // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralDomain ?>">
+		<option value=""><?php echo esc_html__( 'Select User', $text_domain ); // phpcs:ignore WordPress.WP.I18n.NonSingularStringLiteralDomain ?></option>
+	</select>
+	<?php
+}
+
+/**
+ * Clear cached UI count and meta key transients after bulk deletion.
+ *
+ * @since 1.4.7
+ * @return void
+ */
+function wpbd_clear_count_transients() {
+	delete_transient( 'wpbd_posttype_counts' );
+	delete_transient( 'wpbd_cleanup_post_type_counts' );
+	delete_transient( 'wpbd_cleanup_inactive_post_types' );
+	delete_transient( 'wpbd_comment_status_counts' );
+	delete_transient( 'wpbd_user_role_counts' );
+	delete_transient( 'wpbd_comment_types' );
+	delete_transient( 'wpbd_post_meta_keys' );
+	delete_transient( 'wpbd_comment_meta_keys' );
+	delete_transient( 'wpbd_wca_user_meta_keys' );
 }
